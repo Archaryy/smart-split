@@ -4,6 +4,7 @@ from PIL import Image
 from pathlib import Path
 import io
 import logging
+import os
 from uuid import UUID, uuid4
 from app.services.ocr_service import extract_text
 from app.services.receipt_parser import parse_receipt_text
@@ -21,6 +22,10 @@ UPLOAD_DIR = Path(__file__).resolve().parents[3] / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB limit
+
+# Receipt photos are deleted once analysed (the app shows its own copy).
+# Set SMARTSPLIT_KEEP_UPLOADS=1 to keep them, e.g. while debugging.
+KEEP_UPLOADS = os.environ.get("SMARTSPLIT_KEEP_UPLOADS") == "1"
 
 ALLOWED_FORMATS = {
     "JPEG": "jpg",
@@ -121,6 +126,10 @@ def analyze_receipt(receipt_id: str):
             status_code=500,
             detail="We couldn't read this receipt. Try a sharper, well-lit photo."
         )
+
+    finally:
+        if not KEEP_UPLOADS:
+            file_path.unlink(missing_ok=True)
 
     # 5. Return combined results
     return {

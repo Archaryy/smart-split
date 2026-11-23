@@ -1,3 +1,4 @@
+import os
 import threading
 from contextlib import asynccontextmanager
 
@@ -31,10 +32,14 @@ from app.api.routes.receipts import router as receipts_router
 app.include_router(receipts_router)
 
 
+# Comma-separated list of sites allowed to call the API, e.g.
+# ALLOWED_ORIGINS=https://smartsplit.netlify.app . Defaults to any site (fine locally).
+allowed_origins = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=allowed_origins,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )

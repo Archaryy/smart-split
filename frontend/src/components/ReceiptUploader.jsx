@@ -92,6 +92,11 @@ function ReceiptUploader() {
     async function handleAnalyze() {
         if (!file || loading) return;
 
+        if (!navigator.onLine) {
+            setError("You're offline. Connect to the internet to read a receipt.");
+            return;
+        }
+
         setError("");
         setElapsed(0);
         setPhase("uploading");

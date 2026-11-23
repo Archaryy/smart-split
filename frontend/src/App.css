@@ -1072,3 +1072,60 @@ input.amount {
     justify-content: center;
     gap: 10px;
 }
+
+/* ---------- Installed-app / phone details ---------- */
+
+.topbar {
+    justify-content: space-between;
+}
+
+.install-button {
+    min-height: 34px;
+    padding: 0 14px;
+    border: 1px solid var(--accent);
+    border-radius: 17px;
+    background: var(--surface);
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.install-button:hover {
+    background: var(--accent-soft);
+}
+
+.install-ios {
+    position: relative;
+}
+
+.install-help {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 8px);
+    z-index: 10;
+    width: 230px;
+    padding: 10px 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: var(--surface);
+    font-size: 13px;
+    line-height: 1.4;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+}
+
+/* Keep content clear of the notch and home indicator when launched from the home screen. */
+body {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Don't let double-tap zoom or text auto-resizing fight the layout on phones. */
+button,
+.order-row,
+.chip {
+    touch-action: manipulation;
+}
+
+html {
+    -webkit-text-size-adjust: 100%;
+}
