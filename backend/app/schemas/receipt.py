@@ -58,3 +58,9 @@ class AnalyzeResponse(BaseModel):
     status: Literal["analyzed"]
     ocr: dict
     receipt: ReceiptData
+
+
+class ParseTextRequest(BaseModel):
+    """Receipt text typed or corrected by the user, one receipt line per line."""
+
+    text: str = Field(max_length=20000)

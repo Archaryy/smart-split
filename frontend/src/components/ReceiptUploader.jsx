@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { uploadReceipt, analyzeReceipt } from "../services/api";
+import { uploadReceipt, analyzeReceipt, parseReceiptText } from "../services/api";
 import { prepareImage } from "../utils/image";
 import ReceiptReview from "./ReceiptReview";
 import Stepper from "./Stepper";
@@ -125,8 +125,16 @@ function ReceiptUploader() {
     if (result) {
         return (
             <ReceiptReview
-                key={result.receipt_id}
+                key={`${result.receipt_id}-${result.version ?? 0}`}
                 receipt={result.receipt}
+                onReparse={async (text) => {
+                    const receipt = await parseReceiptText(text);
+                    setResult((current) => ({
+                        ...current,
+                        receipt,
+                        version: (current.version ?? 0) + 1
+                    }));
+                }}
                 ocr={result.ocr}
                 imageUrl={previewUrl}
                 onReset={resetUpload}

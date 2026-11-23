@@ -1,11 +1,12 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException
-from app.schemas.receipt import AnalyzeResponse, ReceiptUploadResponse
+from app.schemas.receipt import AnalyzeResponse, ParseTextRequest, ReceiptData, ReceiptUploadResponse
 from PIL import Image
 from pathlib import Path
 import io
 import logging
 from uuid import UUID, uuid4
 from app.services.ocr_service import extract_text
+from app.services.receipt_parser import parse_receipt_text
 from app.services.receipt_pipeline import read_receipt
 
 logger = logging.getLogger("smartsplit.receipts")
@@ -128,3 +129,18 @@ def analyze_receipt(receipt_id: str):
         "ocr": ocr_result,
         "receipt": parsed_receipt
     }
+
+
+@router.post("/parse-text", response_model=ReceiptData)
+def parse_text(request: ParseTextRequest):
+    """Parse receipt text directly, e.g. after the user corrected what OCR misread."""
+    lines = [
+        {"text": line.strip(), "confidence": 1.0}
+        for line in request.text.splitlines()
+        if line.strip()
+    ]
+
+    if not lines:
+        raise HTTPException(status_code=400, detail="Enter at least one line of receipt text.")
+
+    return parse_receipt_text({"lines": lines})

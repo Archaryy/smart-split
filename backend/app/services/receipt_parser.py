@@ -57,10 +57,32 @@ MONTHS = {
 _MONTH_RX = "|".join(MONTHS)
 
 DATE_NUMERIC = re.compile(r"(?<!\d)(\d{1,4})[-/.](\d{1,2})[-/.](\d{1,4})(?!\d)")
+# "2 Agustus 2023" / "1 Jul 2025" (the month may carry OCR digit mix-ups, e.g. "Ju1")
 DATE_TEXT = re.compile(
-    rf"(?<!\d)(\d{{1,2}})\s+({_MONTH_RX})[a-z]*\.?,?\s+(\d{{2,4}})(?!\d)",
-    re.IGNORECASE,
+    r"(?<!\d)(\d{1,2})\s+([A-Za-z][A-Za-z0-9]{2,8})\.?,?\s+(\d{2,4})(?!\d)"
 )
+# "Oct 23 2023" / "July 13, 2023"
+DATE_MONTH_FIRST = re.compile(
+    r"(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]{2,8})\.?\s+(\d{1,2}),?\s+(\d{4})(?!\d)"
+)
+_MONTH_FIXES = str.maketrans({"1": "l", "0": "o", "5": "s"})
+
+
+def month_number(word: str):
+    """Month number for a (possibly OCR-damaged) month name, else None."""
+    return MONTHS.get(word.lower().translate(_MONTH_FIXES)[:3])
+
+
+def strip_dates(text: str) -> str:
+    """Remove dates and times so their digits aren't mistaken for prices."""
+
+    def drop_if_month(match, month_group):
+        return " " if month_number(match.group(month_group)) else match.group(0)
+
+    text = DATE_TEXT.sub(lambda m: drop_if_month(m, 2), text)
+    text = DATE_MONTH_FIRST.sub(lambda m: drop_if_month(m, 1), text)
+    text = DATE_NUMERIC.sub(" ", text)
+    return TIME_RX.sub(" ", text)
 TIME_RX = re.compile(r"(?<!\d)\d{1,2}:\d{2}(?::\d{2})?(?!\d)")
 
 # OCR sometimes fuses neighbouring columns: "125,20025,200" is "1  25,200  25,200".
@@ -99,9 +121,11 @@ RX = {
     ),
     "item_count": re.compile(
         r"total\s*(?:qty|quantity|[il]te[mnr]s?|barang|produk|pcs)|"
-        r"(?:qty|item|items)\s*total|jumlah\s*(?:item|barang|qty)|item\s*count"
+        r"(?:qty|item|items)\s*total|jumlah\s*(?:item|barang|qty)|item\s*count|^items?\s*\d*$"
     ),
     "subtotal": re.compile(r"sub\s*-?\s*total|subtotal|sub\s*jumlah"),
+    "contact": re.compile(r"phone|\btelp?\b|\btlp\b|\bfax\b|whatsapp|\bsms\b|\bhp\b"),
+    "before_rounding": re.compile(r"before\s*round|sebelum\s*pembulatan"),
     "total": re.compile(r"^(?:total|jumlah|tagihan|amount)$"),
     "rounding": re.compile(r"pembulatan|rounding|round\s*off|rounded"),
     "discount": re.compile(
@@ -115,7 +139,7 @@ RX = {
     ),
     "tax": re.compile(r"\b(?:tax|ppn|pb\s*1|vat|gst|sst|pajak|pjk|pph)\b"),
     "payment": re.compile(
-        r"tunai|cash|kembali|change|\bkartu\b|\bcard\b|debit|credit|kredit|"
+        r"tunai|\bcash\b|kembali|\bchange\b|\bkartu\b|\bcard\b|debit|credit|kredit|"
         r"visa|master\s*card|mastercard|qris|gopay|go-pay|\bovo\b|\bdana\b|"
         r"shopee\s*pay|shopeepay|linkaja|e-?money|flazz|tapcash|brizzi|"
         r"\bpaid\b|payment|pembayaran|tendered|\bbayar\b|transfer|ewallet|"
@@ -185,6 +209,7 @@ class Token:
     confidence: float | None
     money: Decimal | None = None
     negative: bool = False
+    cell: int = 0            # index of the OCR fragment this token came from
 
 
 @dataclass
@@ -350,18 +375,21 @@ def tokenize_row(row: Row) -> None:
     tokens: list[Token] = []
     currencies: list[str] = []
 
-    for cell in row.cells:
-        text = DATE_TEXT.sub(" ", cell.text)
-        text = DATE_NUMERIC.sub(" ", text)
-        text = TIME_RX.sub(" ", text)
+    for cell_index, cell in enumerate(row.cells):
+        text = strip_dates(cell.text)
 
         for raw in text.split():
-            match = CURRENCY_PREFIX.match(raw)
+            # A minus may precede the currency symbol ("-Rp30.000").
+            leading_minus = raw[:1] in "-−–" and len(raw) > 1
+            body = raw[1:] if leading_minus else raw
+            match = CURRENCY_PREFIX.match(body)
             if match:
                 code = CURRENCY_CODES.get(match.lastgroup)
                 if code:
                     currencies.append(code)
-                raw = raw[match.end():]
+                body = body[match.end():]
+                raw = ("-" if leading_minus else "") + body
+            is_identifier = raw.startswith("#")        # "#11740" is an order number
             raw = raw.strip("()[]{}*#|:;")
             if not raw:
                 continue
@@ -377,18 +405,18 @@ def tokenize_row(row: Row) -> None:
 
             if not MONEY_TOKEN.match(probe) and GLUED_AMOUNTS.fullmatch(probe):
                 for part in AMOUNT_PART.findall(probe):
-                    tokens.append(Token(part, cell.x2, cell.confidence, parse_amount(part), False))
+                    tokens.append(Token(part, cell.x2, cell.confidence, parse_amount(part), False, cell_index))
                 continue
 
             money = None
             match = MONEY_TOKEN.match(probe)
-            if match and _is_price(probe):
+            if match and _is_price(probe) and not is_identifier:
                 try:
                     money = parse_amount(probe)
                 except ValueError:
                     money = None
 
-            tokens.append(Token(raw, cell.x2, cell.confidence, money, negative))
+            tokens.append(Token(raw, cell.x2, cell.confidence, money, negative, cell_index))
 
     row.tokens = tokens
     row.currency = currencies[0] if currencies else None
@@ -406,18 +434,28 @@ def _label_of(row: Row) -> str:
 
 
 def _fuzzy_label(label: str) -> str:
-    """Repair common OCR damage in key words ('Tota1', 'Tuna1', 'Sub Totai')."""
+    """Repair common OCR damage in key words ('Tota1', 'Tuna1', 'Sub Totai').
+
+    A word is only replaced when the repair lands on (or very near) a known
+    keyword; anything else, like 'pb1' or 'Cah kangkung', is left untouched.
+    """
     fixed = []
     for word in label.split():
-        candidate = word
+        mapped = word
         if re.search(r"[a-z]", word) and re.search(r"\d", word):
-            candidate = word.translate(_DIGIT_TO_LETTER)
-        if candidate.isalpha() and len(candidate) >= 3 and candidate not in FUZZY_WORDS:
-            close = difflib.get_close_matches(candidate, FUZZY_WORDS, n=1, cutoff=0.82)
-            candidate = close[0] if close else word
-        elif not candidate.isalpha():
-            candidate = word
-        fixed.append(candidate)
+            mapped = word.translate(_DIGIT_TO_LETTER)
+
+        if mapped in FUZZY_WORDS:
+            fixed.append(mapped)
+            continue
+
+        if mapped.isalpha() and len(mapped) >= 4:
+            close = difflib.get_close_matches(mapped, FUZZY_WORDS, n=1, cutoff=0.85)
+            if close and abs(len(close[0]) - len(mapped)) <= 1:
+                fixed.append(close[0])
+                continue
+
+        fixed.append(word)
     return " ".join(fixed)
 
 
@@ -428,6 +466,14 @@ def classify_label(label: str, row: Row) -> str | None:
 
     if RX["history"].search(label):
         return "history"
+
+    # "Phone / Delivery : 022 ..." is contact info, not a delivery fee.
+    if RX["contact"].search(label):
+        return "meta"
+
+    # "Before Rounding 141,004" is an intermediate figure, not the rounding amount.
+    if RX["before_rounding"].search(label):
+        return "meta"
 
     if RX["item_count"].search(label):
         # "Total Item   1   25.200" carries a subtotal; "Total Qty: 14" does not.
@@ -496,7 +542,9 @@ def _letters(text: str) -> int:
     return len(re.findall(r"[^\W\d_]", text))
 
 
-def interpret_description(description: str, total: Decimal | None) -> ItemParts:
+def interpret_description(
+    description: str, total: Decimal | None, quantity_first: bool = False
+) -> ItemParts:
     """Split a row description into name, quantity, unit and unit price."""
     description = _clean_name(description) if not description.strip() else description.strip()
     stripped = NUMBERED_PREFIX.sub("", description).strip()
@@ -567,7 +615,7 @@ def interpret_description(description: str, total: Decimal | None) -> ItemParts:
     match = LEADING_QTY.match(stripped)
     if match and total is not None:
         quantity = Decimal(match.group("qty"))
-        if 1 <= quantity <= 20 and total % quantity == 0:
+        if 1 <= quantity <= 20 and (quantity_first or total % quantity == 0):
             return ItemParts(_clean_name(match.group("name")), quantity, "pcs", None, False)
 
     return ItemParts(_clean_name(stripped), Decimal(1), "pcs", None, False)
@@ -606,11 +654,15 @@ def find_date(rows: list[Row]) -> str | None:
             if found:
                 return found.isoformat()
 
-        match = DATE_TEXT.search(text)
-        if match:
-            found = _valid_date(
-                int(match.group(3)), MONTHS[match.group(2).lower()[:3]], int(match.group(1))
-            )
+        for match in DATE_TEXT.finditer(text):
+            month = month_number(match.group(2))
+            found = month and _valid_date(int(match.group(3)), month, int(match.group(1)))
+            if found:
+                return found.isoformat()
+
+        for match in DATE_MONTH_FIRST.finditer(text):
+            month = month_number(match.group(1))
+            found = month and _valid_date(int(match.group(3)), month, int(match.group(2)))
             if found:
                 return found.isoformat()
     return None
@@ -624,7 +676,9 @@ def find_merchant(rows: list[Row]) -> str | None:
             continue
         if GENERIC_HEADERS.match(text):
             continue
-        if RX["meta"].search(text.lower()) or any(t.money is not None for t in row.tokens):
+        if RX["meta"].search(text.lower()):
+            break          # the shop name comes before date/cashier lines; cut-off photos may lack it
+        if any(t.money is not None for t in row.tokens):
             continue
         return text
     return None
@@ -633,7 +687,14 @@ def find_merchant(rows: list[Row]) -> str | None:
 def detect_currency(rows: list[Row]) -> str:
     found = [row.currency for row in rows if row.currency]
     if found:
-        return max(set(found), key=found.count)
+        code = max(set(found), key=found.count)
+        if code == "USD":
+            # Some Indonesian POS printers use "$" as the symbol: prices like $16,000.00
+            # on an ordinary meal are rupiah.
+            values = sorted(t.money for row in rows for t in row.tokens if t.money is not None)
+            if len(values) >= 3 and values[len(values) // 2] >= 1000:
+                return "IDR"
+        return code
 
     # No symbol printed: decimals (12.50) imply a decimal currency, otherwise IDR.
     decimal_evidence = 0
@@ -686,6 +747,15 @@ def _right_threshold(rows: list[Row]) -> float | None:
     return low + 0.6 * (high - low)
 
 
+def _rounding_token(row: Row) -> Token | None:
+    """Rounding lines carry tiny amounts such as '-4' that don't look like prices."""
+    for token in reversed(row.tokens):
+        digits = token.text.lstrip("-−–")
+        if re.fullmatch(r"\d{1,5}", digits):
+            return Token(token.text, token.x2, token.confidence, Decimal(digits), token.negative, token.cell)
+    return None
+
+
 def _last_money(row: Row) -> Token | None:
     for token in reversed(row.tokens):
         if token.money is not None:
@@ -693,8 +763,31 @@ def _last_money(row: Row) -> Token | None:
     return None
 
 
+def _quantity_column(tokens: list[Token]):
+    """Detect a standalone quantity cell between the name and the price.
+
+    Returns (quantity, tokens without it) or (None, tokens).
+    """
+    if len(tokens) < 3:
+        return None, tokens
+
+    candidate = tokens[-2]
+    same_cell = [t for t in tokens if t.cell == candidate.cell]
+    before = [t for t in tokens[:-2] if t.cell != candidate.cell]
+
+    if (
+        re.fullmatch(r"\d{1,2}", candidate.text)
+        and len(same_cell) == 1
+        and before
+        and any(re.search(r"[^\W\d_]", t.text) for t in before)
+    ):
+        return Decimal(candidate.text), tokens[:-2] + tokens[-1:]
+
+    return None, tokens
+
+
 def _split_row(row: Row, threshold: float | None, strict: bool):
-    """Return (description, total_token) for a candidate item row."""
+    """Return (description, total_token, quantity_from_column) for a candidate item row."""
     tokens = list(row.tokens)
 
     # Drop trailing tax/status flags such as "T", "N", "*".
@@ -704,24 +797,39 @@ def _split_row(row: Row, threshold: float | None, strict: bool):
         tokens.pop()
 
     if not tokens or tokens[-1].money is None:
-        return " ".join(t.text for t in tokens), None
+        return " ".join(t.text for t in tokens), None, None
 
     # "2 x 35.000": the last number is a unit price, not the line total.
     if len(tokens) >= 2:
         before = tokens[-2].text.lower()
         if before in {"x", "×", "@", "*"} or re.fullmatch(r"\d+(?:[.,]\d+)?x", before):
-            return " ".join(t.text for t in tokens), None
+            return " ".join(t.text for t in tokens), None, None
 
     total_token = tokens[-1]
     if strict and threshold is not None and total_token.x2 is not None:
         if total_token.x2 < threshold:
-            return " ".join(t.text for t in tokens), None
+            return " ".join(t.text for t in tokens), None, None
 
+    quantity, tokens = _quantity_column(tokens)
     description = " ".join(t.text for t in tokens[:-1])
-    return description, total_token
+    return description, total_token, quantity
+
+
+def _quantity_first_layout(rows: list[Row], threshold: float | None, strict: bool) -> bool:
+    """True when most item lines start with a quantity: '3 ES TEH MANIS  15.000'."""
+    candidates = hits = 0
+    for row in rows:
+        description, total_token, _ = _split_row(row, threshold, strict)
+        if total_token is None or not description.strip():
+            continue
+        candidates += 1
+        if re.match(r"^\d{1,2}\s+[^\W\d_]", description.strip()):
+            hits += 1
+    return candidates >= 3 and hits / candidates >= 0.7
 
 
 def parse_items(rows: list[Row], threshold: float | None, strict: bool):
+    quantity_first = _quantity_first_layout(rows, threshold, strict)
     items: list[dict] = []
     pending: tuple[str, float | None] | None = None
     open_item: dict | None = None
@@ -748,7 +856,7 @@ def parse_items(rows: list[Row], threshold: float | None, strict: bool):
         return item
 
     for row in rows:
-        description, total_token = _split_row(row, threshold, strict)
+        description, total_token, column_quantity = _split_row(row, threshold, strict)
         total = total_token.money if total_token else None
         label = _label_of(row)
         confidence = row.confidence
@@ -762,7 +870,12 @@ def parse_items(rows: list[Row], threshold: float | None, strict: bool):
         letters = _letters(description)
         meta_hit = bool(label) and classify_label(label, row) is not None
 
-        parts = interpret_description(description, total) if description.strip() else None
+        parts = (
+            interpret_description(description, total, quantity_first)
+            if description.strip() else None
+        )
+        if parts is not None and column_quantity and not parts.explicit:
+            parts.quantity, parts.explicit = column_quantity, True
 
         if total is not None:
             if parts is not None and parts.name and _letters(parts.name) >= (2 if strict else 1):
@@ -856,8 +969,17 @@ def parse_receipt_text(ocr_result: dict) -> dict:
         label = _label_of(row)
         kinds.append(classify_label(label, row) if label else None)
 
-    end = next((i for i, k in enumerate(kinds) if k in REGION_END_KINDS), len(rows))
-    first_payment = next((i for i, k in enumerate(kinds) if k == "payment"), len(rows))
+    def has_amount(i):
+        return _last_money(rows[i]) is not None
+
+    # Header lines such as "Member : CASH" mention payment words but have no amount,
+    # so only rows with a number can end the item list.
+    end = next(
+        (i for i, k in enumerate(kinds)
+         if k == "history" or (k in REGION_END_KINDS and has_amount(i))),
+        len(rows),
+    )
+    first_payment = next((i for i, k in enumerate(kinds) if k == "payment" and has_amount(i)), len(rows))
     history_start = next((i for i, k in enumerate(kinds) if k == "history"), len(rows))
 
     # ---- items ---------------------------------------------------------
@@ -887,6 +1009,8 @@ def parse_receipt_text(ocr_result: dict) -> dict:
             break
         kind = kinds[i]
         token = _last_money(row)
+        if token is None and kind == "rounding":
+            token = _rounding_token(row)
 
         if kind == "payment":
             label = _label_of(row)
@@ -904,7 +1028,7 @@ def parse_receipt_text(ocr_result: dict) -> dict:
         if kind in {"tax", "service", "discount"} and _is_percent_only(row, token):
             continue
 
-        totals[kind].append(token.money)
+        totals[kind].append(-token.money if kind == "rounding" and token.negative else token.money)
         if kind == "tax":
             if i > first_payment:
                 tax_after_payment = True

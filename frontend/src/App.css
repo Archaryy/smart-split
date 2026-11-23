@@ -638,16 +638,35 @@ input.amount {
     cursor: pointer;
 }
 
-.raw pre {
-    max-height: 260px;
-    margin: 10px 0 0;
-    padding: 14px;
-    overflow: auto;
+.raw textarea {
+    width: 100%;
+    margin-top: 10px;
+    padding: 12px;
+    border: 1px solid var(--line-strong);
     border-radius: 8px;
-    background: #1d231f;
-    color: #e8ece4;
-    font-size: 12px;
+    background: var(--surface);
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 13px;
     line-height: 1.6;
+    resize: vertical;
+}
+
+.raw textarea:focus {
+    border-color: var(--accent);
+    outline: none;
+    box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.raw .hint {
+    margin-top: 8px;
+    line-height: 1.5;
+}
+
+.reparse-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-top: 12px;
 }
 
 /* ---------- Stepper ---------- */

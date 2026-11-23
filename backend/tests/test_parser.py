@@ -98,6 +98,81 @@ class NoisyRealReceipt(unittest.TestCase):
         self.assertEqual(r["total"], 25200)
 
 
+class SamplePhotos(unittest.TestCase):
+    """Real OCR output from receipt photos of very different styles."""
+
+    def parse(self, name):
+        return parse_receipt_text(load(f"photos/{name}"))
+
+    def test_modern_restaurant_receipt_with_discount_service_and_tax(self):
+        r = self.parse("bon2")                      # "Rp99.000", "-Rp30.000", "Oct 23 2023"
+        self.assertEqual([i["total_price"] for i in r["items"]], [99000, 1000, 50000, 50000])
+        self.assertEqual((r["discount"], r["service_charge"], r["tax"]), (30000, 12750, 18275))
+        self.assertFalse(r["tax_included"])
+        self.assertEqual(r["total"], 201025)
+        self.assertEqual(r["transaction_date"], "2023-10-23")
+        self.assertEqual(r["reconciliation"]["status"], "ok")
+
+    def test_tilted_photo_with_quantity_column_and_rounding(self):
+        r = self.parse("bon3")                      # "Member : CASH" header, "Before Rounding"
+        self.assertEqual([i["total_price"] for i in r["items"]], [34546, 40910, 44546, 8183])
+        self.assertEqual([i["quantity"] for i in r["items"]], [1, 1, 1, 1])
+        self.assertTrue(all(not i["name"].rstrip().endswith(" 1") for i in r["items"]))
+        self.assertEqual((r["subtotal"], r["rounding"], r["total"]), (128185, -4, 141000))
+        self.assertEqual(r["reconciliation"]["status"], "ok")
+        self.assertIsNone(r["merchant_name"])       # shop name is cut off in the photo
+
+    def test_phone_screenshot_with_numbered_items(self):
+        r = self.parse("images")                    # "Ju1 2025" date, "#11740" order number
+        self.assertEqual(len(r["items"]), 6)
+        self.assertEqual(r["total"], 400000)
+        self.assertEqual(r["transaction_date"], "2025-07-01")
+        self.assertEqual(r["reconciliation"]["status"], "ok")
+
+    def test_pos_receipt_with_name_then_qty_x_price(self):
+        r = self.parse("stuck_Beepos")              # "Member : CASH", "Cah kangkung"
+        self.assertEqual([i["name"] for i in r["items"]],
+                         ["Bakso", "Cah kangkung", "Cap Jay", "Cumi Goreng Tepung Gurih"])
+        self.assertEqual([i["quantity"] for i in r["items"]], [2, 3, 3, 3])
+        self.assertEqual((r["subtotal"], r["tax"], r["total"]), (172500, 18975, 191475))
+        self.assertEqual(r["reconciliation"]["status"], "ok")
+
+    def test_blue_dot_matrix_receipt_with_dollar_signs(self):
+        r = self.parse("z7lesw6eg3j21")             # "$16,000.00" prices that are really rupiah
+        self.assertEqual(r["currency"], "IDR")
+        self.assertEqual(len(r["items"]), 9)
+        self.assertEqual([i["quantity"] for i in r["items"]], [3, 1, 2, 2, 1, 1, 1, 2, 1])
+        self.assertEqual((r["subtotal"], r["total"], r["service_charge"]), (221000, 221000, 0))
+        self.assertEqual(r["reconciliation"]["status"], "ok")
+
+    def test_simple_numbered_receipt(self):
+        r = self.parse("6_tampilan_dari_cetak_struk")
+        self.assertEqual([i["total_price"] for i in r["items"]], [12000, 15000, 20000])
+        self.assertEqual(r["total"], 47000)
+        self.assertEqual(r["reconciliation"]["status"], "ok")
+
+
+class KeywordPitfalls(unittest.TestCase):
+    def test_cashier_and_cash_in_header_do_not_end_the_item_list(self):
+        r = parse_receipt_text(receipt([
+            "TOKO KITA", ("Date", "Cashier"), "Member : CASH",
+            ("Teh Botol", "5.000"), ("Total", "5.000"),
+        ]))
+        self.assertEqual([i["name"] for i in r["items"]], ["Teh Botol"])
+
+    def test_food_names_are_not_mistaken_for_keywords(self):
+        r = parse_receipt_text(receipt([
+            "WARUNG", ("Cah Kangkung", "12.000"), ("Total", "12.000"),
+        ]))
+        self.assertEqual(r["items"][0]["name"], "Cah Kangkung")
+        self.assertEqual(r["total"], 12000)
+
+    def test_month_first_dates(self):
+        r = parse_receipt_text(receipt(["CAFE", "Oct 23 2023", ("Kopi", "20.000"), ("Total", "20.000")]))
+        self.assertEqual(r["transaction_date"], "2023-10-23")
+        self.assertEqual([i["total_price"] for i in r["items"]], [20000])
+
+
 class LegacyBoxlessInput(unittest.TestCase):
     """OCR lines without boxes still parse (sequential fallback)."""
 
@@ -299,6 +374,24 @@ class Robustness(unittest.TestCase):
             ("Tunai", "50.000"), ("Kembalian", "30.000"),
         ]))
         self.assertEqual(r["total"], 20000)
+
+
+class ParseTextEndpoint(unittest.TestCase):
+    def test_typed_text_is_parsed(self):
+        from app.api.routes.receipts import parse_text
+        from app.schemas.receipt import ParseTextRequest
+
+        receipt = parse_text(ParseTextRequest(text="WARUNG TEST\nNasi Goreng 35.000\nEs Teh 8.000\nTotal 43.000\n"))
+        self.assertEqual([i["total_price"] for i in receipt["items"]], [35000, 8000])
+        self.assertEqual(receipt["total"], 43000)
+
+    def test_blank_text_is_rejected(self):
+        from fastapi import HTTPException
+        from app.api.routes.receipts import parse_text
+        from app.schemas.receipt import ParseTextRequest
+
+        with self.assertRaises(HTTPException):
+            parse_text(ParseTextRequest(text="  \n \n"))
 
 
 if __name__ == "__main__":

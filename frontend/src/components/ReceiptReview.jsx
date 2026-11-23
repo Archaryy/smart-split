@@ -17,7 +17,7 @@ function toEditable(value) {
 let nextItemId = 0;
 const makeId = () => nextItemId++;
 
-function ReceiptReview({ receipt, ocr, imageUrl, onReset }) {
+function ReceiptReview({ receipt, ocr, imageUrl, onReset, onReparse }) {
     const [merchant, setMerchant] = useState(receipt.merchant_name || "");
     const [date, setDate] = useState(receipt.transaction_date || "");
     const [currency, setCurrency] = useState(receipt.currency || "IDR");
@@ -38,6 +38,10 @@ function ReceiptReview({ receipt, ocr, imageUrl, onReset }) {
     const [service, setService] = useState(toEditable(receipt.service_charge));
     const [discount, setDiscount] = useState(toEditable(receipt.discount));
     const [rounding, setRounding] = useState(toEditable(receipt.rounding));
+    const rawText = (ocr?.lines || []).map((line) => line.text).join("\n");
+    const [editedText, setEditedText] = useState(rawText);
+    const [reparsing, setReparsing] = useState(false);
+    const [reparseError, setReparseError] = useState("");
     const [stage, setStage] = useState("review"); // review | split
     // The split view stays mounted once opened so going back doesn't lose who had what.
     const [splitStarted, setSplitStarted] = useState(false);
@@ -151,6 +155,17 @@ function ReceiptReview({ receipt, ocr, imageUrl, onReset }) {
         }),
         [tax, taxIncluded, service, discount, rounding]
     );
+
+    async function reparse() {
+        setReparsing(true);
+        setReparseError("");
+        try {
+            await onReparse(editedText);   // the parent swaps in the new receipt
+        } catch (err) {
+            setReparseError(err.message || "Couldn't read that text.");
+            setReparsing(false);
+        }
+    }
 
     function goTo(nextStage) {
         setStage(nextStage);
@@ -435,9 +450,35 @@ function ReceiptReview({ receipt, ocr, imageUrl, onReset }) {
                         )}
                     </div>
 
-                    <details className="raw">
-                        <summary>Show raw text from the image</summary>
-                        <pre>{(ocr?.lines || []).map((line) => line.text).join("\n")}</pre>
+                    <details className="raw" open={items.length === 0 || check.kind === "warn"}>
+                        <summary>Items wrong or missing? Fix the text and read it again</summary>
+                        <p className="hint">
+                            This is what was read from the photo, one line per row. Correct typos or
+                            add missing lines, then re-read. Edits you made to the items above will be replaced.
+                        </p>
+                        <textarea
+                            value={editedText}
+                            onChange={(e) => setEditedText(e.target.value)}
+                            rows={10}
+                            spellCheck={false}
+                            aria-label="Receipt text"
+                        />
+                        <div className="reparse-row">
+                            <button
+                                type="button"
+                                className="button secondary"
+                                onClick={reparse}
+                                disabled={reparsing || !editedText.trim()}
+                            >
+                                {reparsing ? "Reading…" : "Read this text again"}
+                            </button>
+                            {editedText !== rawText && (
+                                <button type="button" className="link-button" onClick={() => setEditedText(rawText)}>
+                                    Reset to original
+                                </button>
+                            )}
+                        </div>
+                        {reparseError && <p className="notice error" role="alert">{reparseError}</p>}
                     </details>
                 </div>
             </div>

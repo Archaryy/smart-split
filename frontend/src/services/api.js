@@ -47,3 +47,15 @@ export function analyzeReceipt(receiptId) {
         "Receipt analysis failed. Please try again."
     );
 }
+
+export function parseReceiptText(text) {
+    return request(
+        "/api/receipts/parse-text",
+        {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text })
+        },
+        "Couldn't read that text. Please try again."
+    );
+}

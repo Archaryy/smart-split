@@ -74,3 +74,5 @@ backend/models/
 *.tmp
 *.bak
 *.log
+
+photos
