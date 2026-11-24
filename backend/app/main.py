@@ -33,7 +33,7 @@ app.include_router(receipts_router)
 
 
 # Comma-separated list of sites allowed to call the API, e.g.
-# ALLOWED_ORIGINS=https://smartsplit.netlify.app . Defaults to any site (fine locally).
+# ALLOWED_ORIGINS=https://example.com . Defaults to any site (fine locally).
 allowed_origins = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
 
 app.add_middleware(
