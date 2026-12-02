@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from typing import Callable
 
 from app.services.receipt_parser import parse_receipt_text
@@ -20,6 +21,16 @@ ATTEMPTS = (
     ("medium", "original"),
     ("medium", "enhanced"),
 )
+
+
+def active_attempts() -> tuple:
+    """ATTEMPTS, minus the medium model when OCR_MEDIUM=0.
+
+    Turn medium off on hosts with little memory or no internet: its files are not
+    bundled, so the first use downloads about 73 MB."""
+    if os.environ.get("OCR_MEDIUM", "1").strip().lower() in {"0", "false", "no", "off"}:
+        return tuple(a for a in ATTEMPTS if a[0] != "medium")
+    return ATTEMPTS
 
 
 def _mean_confidence(ocr: dict) -> float:
@@ -60,18 +71,30 @@ def read_receipt(
     image_path,
     extract: Callable[..., dict],
     parse: Callable[[dict], dict] = parse_receipt_text,
-    attempts=ATTEMPTS,
+    attempts=None,
 ):
     """Return (ocr, receipt) for the best attempt.
 
     `extract(path, variant, model)` runs OCR. The first attempt that yields a
     trustworthy parse wins immediately, so ordinary receipts pay for a single
-    fast OCR pass.
+    fast OCR pass. If a later attempt fails (say the medium model cannot be
+    loaded), the best result so far is returned instead of an error.
     """
     best = None
+    skipped = set()   # models that failed to load: don't try them again this request
 
-    for model, variant in attempts:
-        ocr = extract(image_path, variant, model)
+    for model, variant in (attempts if attempts is not None else active_attempts()):
+        if model in skipped:
+            continue
+        try:
+            ocr = extract(image_path, variant, model)
+        except Exception as error:
+            if best is None:
+                raise
+            logger.warning("model=%s variant=%s failed (%s); keeping the best result so far",
+                           model, variant, error)
+            skipped.add(model)
+            continue
         receipt = parse(ocr)
         score = score_result(ocr, receipt)
         logger.info("model=%s variant=%s items=%d status=%s score=%.2f",

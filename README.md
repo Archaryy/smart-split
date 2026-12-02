@@ -38,8 +38,9 @@ photo ──► OCR (RapidOCR) ──► layout-aware parser ──► review sc
 
 - Python 3.11
 - Node.js 20.19 or newer (22 recommended)
-- About 1 GB of free RAM. The fast OCR models come with the Python package, so there is nothing
-  extra to download. The slower fallback models download once, the first time a hard receipt needs them.
+- About 1 GB of free RAM with the defaults (see Settings to use less). The fast OCR models come
+  with the Python package, so there is nothing extra to download. The slower fallback models
+  download once, the first time a hard receipt needs them.
 
 ## Getting started
 
@@ -98,6 +99,17 @@ All optional.
 | `VITE_API_URL` | frontend (build/dev time) | Backend address. Default `http://127.0.0.1:8000`. |
 | `ALLOWED_ORIGINS` | backend | Comma-separated sites allowed to call the API. Default: any. |
 | `SMARTSPLIT_KEEP_UPLOADS` | backend | Set to `1` to keep uploaded photos in `backend/uploads` (they are deleted after reading by default). |
+| `OCR_THREADS` | backend | CPU threads for OCR. Default: your core count, up to 8. Set it to the CPUs a host really gives you. |
+| `OCR_MAX_SIDE` | backend | Longest side, in pixels, the text finder works at. Default `1280`. Lower is faster and uses less memory; raise it if tiny print is missed. |
+| `OCR_MEDIUM` | backend | Set to `0` to never use the slower fallback model (skips its 73 MB download). Default `1`. |
+
+Measured on a 1500 x 2126 photo with 2 CPUs (peak memory / time per receipt): no limit 811 MB / 3.0 s,
+`OCR_MAX_SIDE=1280` 522 MB / 1.9 s, `OCR_MAX_SIDE=960` 335 MB / 1.6 s. On a host with 512 MB of
+memory, use `960` and `OCR_MEDIUM=0`. Check accuracy on your own receipts after lowering it.
+
+To download the fallback model ahead of time (for example while building a container), run
+`python prefetch_models.py` from the `backend` folder. If it cannot be downloaded, the app keeps
+the result from the fast model instead of failing.
 
 ## Tests
 

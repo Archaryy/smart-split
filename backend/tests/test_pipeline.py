@@ -108,6 +108,52 @@ class RetryPipeline(unittest.TestCase):
         self.assertEqual(ATTEMPTS[0], ("small", "original"))
         self.assertEqual([model for model, _ in ATTEMPTS][-1], "medium")
 
+    def test_unloadable_model_keeps_best_result_instead_of_failing(self):
+        ok_ocr, ok_receipt = fake_receipt(2, "mismatch")
+        tried = []
+
+        def extract(_path, variant, model):
+            tried.append((model, variant))
+            if model == "medium":
+                raise RuntimeError("model download blocked")
+            return ok_ocr
+
+        ocr, receipt = read_receipt("img.jpg", extract, lambda _ocr: ok_receipt)
+        self.assertEqual(len(receipt["items"]), 2)
+        # medium is tried once and then skipped, not retried for its second variant
+        self.assertEqual(tried, [("small", "original"), ("small", "enhanced"), ("medium", "original")])
+
+    def test_first_attempt_error_still_raises(self):
+        def extract(_path, _variant, _model):
+            raise RuntimeError("cannot read image")
+
+        with self.assertRaises(RuntimeError):
+            read_receipt("img.jpg", extract, lambda _ocr: None)
+
+
+class EnvSettings(unittest.TestCase):
+    def with_env(self, **values):
+        import os
+        from unittest import mock
+        return mock.patch.dict(os.environ, values, clear=False)
+
+    def test_medium_can_be_switched_off(self):
+        from app.services.receipt_pipeline import active_attempts
+        with self.with_env(OCR_MEDIUM="0"):
+            self.assertTrue(active_attempts())
+            self.assertNotIn("medium", [model for model, _ in active_attempts()])
+        with self.with_env(OCR_MEDIUM="1"):
+            self.assertIn("medium", [model for model, _ in active_attempts()])
+
+    def test_thread_and_size_settings_read_environment(self):
+        from app.services import ocr_service
+        with self.with_env(OCR_THREADS="3", OCR_MAX_SIDE="960"):
+            self.assertEqual(ocr_service.thread_count(), 3)
+            self.assertEqual(ocr_service.max_side(), 960)
+        with self.with_env(OCR_THREADS="zero", OCR_MAX_SIDE="10"):
+            self.assertGreaterEqual(ocr_service.thread_count(), 1)   # bad value: default
+            self.assertEqual(ocr_service.max_side(), 320)            # too small: clamped
+
 
 if __name__ == "__main__":
     unittest.main()
