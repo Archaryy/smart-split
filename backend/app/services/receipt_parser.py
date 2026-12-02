@@ -32,7 +32,7 @@ from decimal import Decimal, InvalidOperation
 # Patterns
 # --------------------------------------------------------------------------
 
-_MONEY_BODY = r"\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?"
+_MONEY_BODY = r"\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|(?:[1-9]\d*|0)(?:[.,]\d{1,2})?"   # no leading zeros: "011740" is an ID
 MONEY_TOKEN = re.compile(rf"^(?P<body>{_MONEY_BODY})$")
 _MONEY = rf"(?:{_MONEY_BODY})"
 _QTY = r"\d+(?:[.,]\d+)?"
@@ -179,6 +179,9 @@ GENERIC_HEADERS = re.compile(
 SUMMARY_KINDS = {"subtotal", "total", "grand", "tax", "service", "discount", "rounding"}
 REGION_END_KINDS = {"subtotal", "total", "grand", "payment", "history"}
 
+# Short unit abbreviations that must not be mistaken for tax flags after an item name.
+UNIT_WORDS = {"ml", "l", "kg", "g", "gr", "mg", "cm", "mm", "m", "pc", "oz", "lb"}
+
 ZERO = Decimal("0")
 
 
@@ -278,6 +281,9 @@ def _is_price(body: str) -> bool:
     """A plausible price: has separators, decimals or at least 3 digits."""
     digits = re.sub(r"\D", "", body)
     if len(digits) > 10:
+        return False
+    # "011740" is an order or phone number: prices don't start with a zero.
+    if re.fullmatch(r"0\d{3,}", body):
         return False
     return bool(re.search(r"[.,]", body)) or len(digits) >= 3
 
@@ -790,9 +796,10 @@ def _split_row(row: Row, threshold: float | None, strict: bool):
     """Return (description, total_token, quantity_from_column) for a candidate item row."""
     tokens = list(row.tokens)
 
-    # Drop trailing tax/status flags such as "T", "N", "*".
+    # Drop trailing tax/status flags such as "T", "N", "*" - but not units: in
+    # "Chili Oil 200 ML" the "ML" belongs to the name, and "200" is not a price.
     while tokens and tokens[-1].money is None and len(tokens[-1].text) <= 2 and len(tokens) > 1:
-        if re.search(r"\d", tokens[-1].text):
+        if re.search(r"\d", tokens[-1].text) or tokens[-1].text.lower().strip(".") in UNIT_WORDS:
             break
         tokens.pop()
 

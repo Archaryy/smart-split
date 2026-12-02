@@ -152,6 +152,22 @@ class SamplePhotos(unittest.TestCase):
         self.assertEqual(r["reconciliation"]["status"], "ok")
 
 
+class NumberLookalikes(unittest.TestCase):
+    def test_unit_after_a_number_stays_in_the_name(self):
+        r = parse_receipt_text(receipt([
+            "TOKO", "3. Chili Oil 200 ML", ("1x 30.000", "30.000"), ("Total", "30.000"),
+        ]))
+        self.assertEqual(len(r["items"]), 1)
+        self.assertEqual(r["items"][0]["name"], "Chili Oil 200 ML")
+        self.assertEqual(r["items"][0]["total_price"], 30000)
+
+    def test_number_with_leading_zero_is_not_a_price(self):
+        r = parse_receipt_text(receipt([
+            "WARUNG", ("RW 9", "011740"), ("Nasi Goreng", "20.000"), ("Total", "20.000"),
+        ]))
+        self.assertEqual([i["total_price"] for i in r["items"]], [20000])
+
+
 class KeywordPitfalls(unittest.TestCase):
     def test_cashier_and_cash_in_header_do_not_end_the_item_list(self):
         r = parse_receipt_text(receipt([
@@ -171,6 +187,30 @@ class KeywordPitfalls(unittest.TestCase):
         r = parse_receipt_text(receipt(["CAFE", "Oct 23 2023", ("Kopi", "20.000"), ("Total", "20.000")]))
         self.assertEqual(r["transaction_date"], "2023-10-23")
         self.assertEqual([i["total_price"] for i in r["items"]], [20000])
+
+
+class RapidOcrOutput(unittest.TestCase):
+    """The same photos as above, as read by the RapidOCR engine (its text differs slightly)."""
+
+    # fixture -> (item count, subtotal-or-total check, total)
+    EXPECTED = {
+        "shop_credit": (3, 70000),
+        "alfamart": (1, 25200),
+        "struk": (3, 47000),
+        "bon2": (4, 201025),
+        "bon3": (4, 141000),
+        "images": (6, 400000),
+        "beepos": (4, 191475),
+        "blue_dotmatrix": (9, 221000),
+    }
+
+    def test_every_photo_reads_correctly(self):
+        for name, (items, total) in self.EXPECTED.items():
+            with self.subTest(photo=name):
+                r = parse_receipt_text(load(f"rapid/{name}"))
+                self.assertEqual(len(r["items"]), items)
+                self.assertEqual(r["total"], total)
+                self.assertEqual(r["reconciliation"]["status"], "ok")
 
 
 class LegacyBoxlessInput(unittest.TestCase):

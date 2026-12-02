@@ -23,7 +23,7 @@ nothing is sent to a third-party service.
 ## How it works
 
 ```
-photo ──► OCR (PaddleOCR) ──► layout-aware parser ──► review screen ──► split
+photo ──► OCR (RapidOCR) ──► layout-aware parser ──► review screen ──► split
 ```
 
 1. The backend runs a fast OCR model first (a few seconds). If the result doesn't look
@@ -38,8 +38,8 @@ photo ──► OCR (PaddleOCR) ──► layout-aware parser ──► review s
 
 - Python 3.11
 - Node.js 20.19 or newer (22 recommended)
-- About 2 GB of free RAM and some disk space for the OCR models. They download automatically the
-  first time the backend starts, so the first start needs an internet connection and takes a while.
+- About 1 GB of free RAM. The fast OCR models come with the Python package, so there is nothing
+  extra to download. The slower fallback models download once, the first time a hard receipt needs them.
 
 ## Getting started
 
@@ -119,7 +119,7 @@ backend/
   app/
     api/routes/receipts.py      upload, analyze and re-read-from-text endpoints
     services/
-      ocr_service.py            PaddleOCR wrapper (small and medium models)
+      ocr_service.py            RapidOCR (ONNX) wrapper, small and medium models
       image_enhance.py          contrast/denoise variants for faint photos
       receipt_pipeline.py       retry logic: cheapest attempt first, keep the best
       receipt_parser.py         turns OCR text into items, totals, tax, date, currency
@@ -136,8 +136,8 @@ frontend/
 - Best on printed receipts. Handwriting and very blurry photos won't read well.
 - Item names that wrap onto a second line lose the second line, and OCR typos in names (for
   example a letter hidden by a thumb) still happen. The review screen is there to fix these.
-- On a CPU, ordinary receipts take a few seconds, but a hard one that needs the slower model can
-  take around a minute.
+- On a CPU, ordinary receipts take a second or two. A hard one that needs the slower fallback
+  model takes noticeably longer.
 - Items are split per line, not per portion (for example "3 skewers, 2 for me").
 - There is no sign-in or saved history; nothing is stored between visits.
 
