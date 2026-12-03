@@ -25,7 +25,7 @@ def main() -> int:
         print("loaded medium")
     except ModelUnavailable as error:
         print(f"warning: {error}")
-        print("The app will run without the medium fallback. Set OCR_MEDIUM=0 to skip it.")
+        print("The app will run without the medium fallback. It is only used when OCR_MEDIUM=1.")
     return 0
 
 

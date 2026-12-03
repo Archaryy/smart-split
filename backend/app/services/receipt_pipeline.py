@@ -24,11 +24,11 @@ ATTEMPTS = (
 
 
 def active_attempts() -> tuple:
-    """ATTEMPTS, minus the medium model when OCR_MEDIUM=0.
+    """ATTEMPTS, with the medium model only when OCR_MEDIUM=1.
 
-    Turn medium off on hosts with little memory or no internet: its files are not
-    bundled, so the first use downloads about 73 MB."""
-    if os.environ.get("OCR_MEDIUM", "1").strip().lower() in {"0", "false", "no", "off"}:
+    It is off by default because it stays in memory once loaded, next to the small
+    one, and its files are not bundled: the first use downloads them."""
+    if os.environ.get("OCR_MEDIUM", "0").strip().lower() in {"0", "false", "no", "off"}:
         return tuple(a for a in ATTEMPTS if a[0] != "medium")
     return ATTEMPTS
 

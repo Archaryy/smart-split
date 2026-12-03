@@ -22,6 +22,9 @@ UPLOAD_DIR = Path(__file__).resolve().parents[3] / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB limit
+# A small file can still decode into a huge image, so memory is bounded by pixels too.
+# The app shrinks photos to 2000 px on the longest side, well under this.
+MAX_PIXELS = 16_000_000
 
 # Receipt photos are deleted once analysed (the app shows its own copy).
 # Set SMARTSPLIT_KEEP_UPLOADS=1 to keep them, e.g. while debugging.
@@ -58,6 +61,9 @@ async def upload_receipt(file: UploadFile = File(...)):
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid image file.")
     
+    if width * height > MAX_PIXELS:
+        raise HTTPException(status_code=413, detail="Image resolution is too large. Use a photo under 16 megapixels.")
+
     #validate image format
     if image_format not in ALLOWED_FORMATS:
         raise HTTPException(status_code=400, detail=f"Unsupported image format: {image_format}. Allowed formats: {list(ALLOWED_FORMATS.keys())}")

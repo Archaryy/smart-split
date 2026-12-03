@@ -37,17 +37,17 @@ def _int_env(name: str, default: int, minimum: int = 1) -> int:
 def thread_count() -> int:
     """ONNX threads. Set OCR_THREADS to the CPUs your host gives you: inside a container
     os.cpu_count() often reports the whole machine, not your share of it."""
-    return _int_env("OCR_THREADS", min(8, os.cpu_count() or 4))
+    return _int_env("OCR_THREADS", min(2, os.cpu_count() or 1))
 
 
 def max_side() -> int:
     """Longest side, in pixels, that the text detector works at (OCR_MAX_SIDE).
 
     Measured on a 1500x2126 photo: no limit 756 MB / 2.8 s, 1280 -> 553 MB / 1.7 s,
-    960 -> 402 MB / 1.4 s. Text is still cut out of the full-size image, so reading
-    quality drops only if lines are too small to find at this size. Use 960 on
-    512 MB hosts, or a larger value for photos with tiny print."""
-    return _int_env("OCR_MAX_SIDE", 1280, minimum=320)
+    960 -> 402 MB / 1.4 s. The default, 800, is meant to fit 512 MB hosts. Text is still cut out of the full-size image, so reading
+    quality drops only if lines are too small to find at this size. Use a larger
+    value for photos with tiny print, if there is memory to spare."""
+    return _int_env("OCR_MAX_SIDE", 800, minimum=320)
 
 
 def get_ocr_engine(model: str = "small") -> RapidOCR:
@@ -68,8 +68,7 @@ def get_ocr_engine(model: str = "small") -> RapidOCR:
                     "Rec.ocr_version": OCRVersion.PPOCRV6,
                     "Rec.model_type": size,
                     "Rec.lang_type": LangRec.EN,
-                    # The default (all cores) is slower than a modest fixed number on many CPUs:
-                    # measured 1.3-1.9 s per receipt at the default vs 0.7-1.1 s with 8 threads.
+                    # A small fixed number: all cores is often slower, and costs memory.
                     "EngineConfig.onnxruntime.intra_op_num_threads": thread_count(),
                 })
                 # RapidOCR loads (and, for medium, downloads) its models on the first read.
